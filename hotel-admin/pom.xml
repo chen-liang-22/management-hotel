@@ -42,12 +42,6 @@
             <artifactId>hotel-framework</artifactId>
         </dependency>
 
-        <!-- 代码生成-->
-        <dependency>
-            <groupId>com.hotel</groupId>
-            <artifactId>hotel-generator</artifactId>
-        </dependency>
-
         <dependency>
             <groupId>com.hotel</groupId>
             <artifactId>hotel-business</artifactId>

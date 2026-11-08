@@ -42,12 +42,6 @@
             <artifactId>hotel-framework</artifactId>
         </dependency>
 
-        <!-- 定时任务-->
-        <dependency>
-            <groupId>com.hotel</groupId>
-            <artifactId>hotel-quartz</artifactId>
-        </dependency>
-
         <!-- 代码生成-->
         <dependency>
             <groupId>com.hotel</groupId>

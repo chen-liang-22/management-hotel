@@ -78,7 +78,8 @@
         <el-form-item label="房间">{{ currentTask.roomNumber }}</el-form-item>
         <el-form-item label="分配给">
           <el-select v-model="assignForm.assigneeId" placeholder="选择员工" style="width:100%" @change="onAssigneeChange">
-            <el-option v-for="emp in housekeepers" :key="emp.id" :label="emp.realName" :value="emp.id" />
+            <el-option v-for="emp in housekeepers" :key="emp.id"
+                       :label="`${emp.realName || emp.userName} - ${emp.postName || '未设置职位'}`" :value="emp.id" />
           </el-select>
         </el-form-item>
       </el-form>

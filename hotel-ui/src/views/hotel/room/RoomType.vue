@@ -125,58 +125,6 @@
         <el-form-item label="设施配置">
           <el-input v-model="form.facilities" type="textarea" :rows="2" placeholder="JSON格式，如：[&quot;空调&quot;,&quot;WiFi&quot;,&quot;电视&quot;]" />
         </el-form-item>
-        <el-form-item label="房间图片">
-          <div class="image-upload-container">
-            <div class="image-list">
-              <div class="image-item" v-for="(img, index) in imageList" :key="index">
-                <el-image
-                  :src="img"
-                  :preview-src-list="imageList"
-                  :initial-index="index"
-                  fit="cover"
-                  class="room-image"
-                  :preview-teleported="true"
-                />
-                <div class="image-actions">
-                  <el-button type="danger" size="small" circle @click="removeImage(index)">
-                    <el-icon><Delete /></el-icon>
-                  </el-button>
-                  <el-button type="primary" size="small" circle @click="moveImage(index, -1)" :disabled="index === 0">
-                    <el-icon><ArrowUp /></el-icon>
-                  </el-button>
-                  <el-button type="primary" size="small" circle @click="moveImage(index, 1)" :disabled="index === imageList.length - 1">
-                    <el-icon><ArrowDown /></el-icon>
-                  </el-button>
-                </div>
-              </div>
-              <el-upload
-                class="image-uploader"
-                :action="uploadAction"
-                :headers="uploadHeaders"
-                :show-file-list="false"
-                :on-success="handleUploadSuccess"
-                :before-upload="beforeUpload"
-                accept="image/*"
-                multiple
-              >
-                <el-button type="primary">
-                  <el-icon><Upload /></el-icon>本地上传
-                </el-button>
-              </el-upload>
-            </div>
-            <div class="url-upload">
-              <el-input
-                v-model="imageUrl"
-                placeholder="输入图片URL链接"
-                class="url-input"
-              >
-                <template #append>
-                  <el-button @click="addImageByUrl">添加</el-button>
-                </template>
-              </el-input>
-            </div>
-          </div>
-        </el-form-item>
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="状态">
@@ -200,12 +148,10 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, watch, computed } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Delete, Upload, ArrowUp, ArrowDown } from '@element-plus/icons-vue'
+import { Plus } from '@element-plus/icons-vue'
 import { getRoomTypePage, addRoomType, updateRoomType, deleteRoomType } from '@/api/room'
-import { uploadFile, addImageByUrl as addImageByUrlApi } from '@/api/file'
-
 
 const loading = ref(false)
 const submitting = ref(false)
@@ -242,18 +188,30 @@ const form = ref({
   sortOrder: 0
 })
 
-const imageList = ref([])
-const imageUrl = ref('')
-const uploadAction = ref('/api/file/upload')
-const uploadHeaders = computed(() => {
-  const token = localStorage.getItem('token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-})
-
 const rules = {
   name: [{ required: true, message: '请输入房型名称', trigger: 'blur' }],
   basePrice: [{ required: true, message: '请输入基础价格', trigger: 'blur' }],
-  maxGuests: [{ required: true, message: '请输入最大入住人数', trigger: 'blur' }]
+  maxGuests: [{ required: true, message: '请输入最大入住人数', trigger: 'blur' }],
+  facilities: [{ validator: validateFacilities, trigger: 'blur' }]
+}
+
+function validateFacilities(rule, value, callback) {
+  if (!value || !value.trim()) {
+    callback()
+    return
+  }
+
+  try {
+    const facilities = JSON.parse(value)
+    if (Array.isArray(facilities) && facilities.every(item => typeof item === 'string')) {
+      callback()
+      return
+    }
+  } catch {
+    // Invalid JSON is reported through the form validation message below.
+  }
+
+  callback(new Error('设施配置必须是JSON字符串数组，例如：["空调","WiFi","电视"]'))
 }
 
 onMounted(() => {
@@ -287,18 +245,6 @@ function openDialog(row = null) {
   isEdit.value = !!row
   if (row) {
     form.value = { ...row }
-    // 解析图片列表
-    if (form.value.images) {
-      try {
-        imageList.value = typeof form.value.images === 'string' 
-          ? JSON.parse(form.value.images) 
-          : form.value.images
-      } catch (e) {
-        imageList.value = []
-      }
-    } else {
-      imageList.value = []
-    }
   } else {
     form.value = {
       id: null,
@@ -316,23 +262,12 @@ function openDialog(row = null) {
       status: 1,
       sortOrder: 0
     }
-    imageList.value = []
   }
-  imageUrl.value = ''
   dialogVisible.value = true
 }
 
-// 监听图片列表变化，同步到form
-watch(imageList, (newVal) => {
-  form.value.images = JSON.stringify(newVal)
-}, { deep: true })
-
 async function submitForm() {
   await formRef.value.validate()
-  
-  // 确保图片列表已同步
-  form.value.images = JSON.stringify(imageList.value)
-  
   submitting.value = true
   
   try {
@@ -350,71 +285,6 @@ async function submitForm() {
   }
 }
 
-// 图片上传相关方法
-function beforeUpload(file) {
-  const isImage = file.type.startsWith('image/')
-  const isLt5M = file.size / 1024 / 1024 < 5
-
-  if (!isImage) {
-    ElMessage.error('只能上传图片文件!')
-    return false
-  }
-  if (!isLt5M) {
-    ElMessage.error('图片大小不能超过 5MB!')
-    return false
-  }
-  return true
-}
-
-async function handleUploadSuccess(response) {
-  if (response.code === 200 && response.data) {
-    imageList.value.push(response.data.url)
-    ElMessage.success('图片上传成功')
-  } else {
-    ElMessage.error('图片上传失败')
-  }
-}
-
-async function addImageByUrl() {
-  if (!imageUrl.value || !imageUrl.value.trim()) {
-    ElMessage.warning('请输入图片URL')
-    return
-  }
-  
-  const url = imageUrl.value.trim()
-  
-  // 简单验证URL格式
-  if (!url.startsWith('http://') && !url.startsWith('https://')) {
-    ElMessage.error('请输入有效的图片URL（以http://或https://开头）')
-    return
-  }
-  
-  try {
-    const res = await addImageByUrlApi(url)
-    if (res.code === 200 && res.data) {
-      imageList.value.push(res.data.url)
-      imageUrl.value = ''
-      ElMessage.success('图片添加成功')
-    }
-  } catch (error) {
-    ElMessage.error('添加图片失败：' + (error.message || '未知错误'))
-  }
-}
-
-function removeImage(index) {
-  imageList.value.splice(index, 1)
-  ElMessage.success('图片已删除')
-}
-
-function moveImage(index, direction) {
-  const newIndex = index + direction
-  if (newIndex >= 0 && newIndex < imageList.value.length) {
-    const temp = imageList.value[index]
-    imageList.value[index] = imageList.value[newIndex]
-    imageList.value[newIndex] = temp
-  }
-}
-
 function handleDelete(row) {
   ElMessageBox.confirm(`确定要删除房型"${row.name}"吗？`, '提示', {
     type: 'warning'
@@ -425,80 +295,3 @@ function handleDelete(row) {
   })
 }
 </script>
-
-<style scoped>
-.image-upload-container {
-  width: 100%;
-}
-
-.image-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 15px;
-  margin-bottom: 15px;
-}
-
-.image-item {
-  position: relative;
-  width: 150px;
-  height: 150px;
-  border: 1px solid #dcdfe6;
-  border-radius: 6px;
-  overflow: hidden;
-  transition: all 0.3s;
-}
-
-.image-item:hover {
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
-}
-
-.image-item:hover .image-actions {
-  opacity: 1;
-}
-
-.room-image {
-  width: 100%;
-  height: 100%;
-  cursor: pointer;
-}
-
-.image-actions {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 5px;
-  opacity: 0;
-  transition: opacity 0.3s;
-}
-
-.image-uploader {
-  width: 150px;
-  height: 150px;
-  border: 1px dashed #dcdfe6;
-  border-radius: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.3s;
-}
-
-.image-uploader:hover {
-  border-color: #409eff;
-  color: #409eff;
-}
-
-.url-upload {
-  margin-top: 10px;
-}
-
-.url-input {
-  width: 100%;
-}
-</style>

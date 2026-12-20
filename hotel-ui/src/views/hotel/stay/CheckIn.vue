@@ -35,8 +35,8 @@
             <div v-for="room in availableRooms" :key="room.id" class="room-item" 
                  :class="{ selected: selectedRoom?.id === room.id }" @click="selectRoom(room)">
               <div class="room-number">{{ room.roomNumber }}</div>
-              <div class="room-type">{{ room.roomType?.name }}</div>
-              <div class="room-price">¥{{ room.roomType?.basePrice }}</div>
+              <div class="room-type">{{ room.roomTypeName || '未知房型' }}</div>
+              <div class="room-price">¥{{ room.basePrice ?? '-' }}</div>
             </div>
           </div>
         </el-card>
@@ -50,14 +50,14 @@
         <el-descriptions-item label="联系电话">{{ currentOrder.guestPhone }}</el-descriptions-item>
         <el-descriptions-item label="入住日期">{{ currentOrder.checkInDate }} - {{ currentOrder.checkOutDate }}</el-descriptions-item>
         <el-descriptions-item label="订单金额">¥{{ currentOrder.totalPrice }}</el-descriptions-item>
-        <el-descriptions-item label="已付金额">¥{{ currentOrder.paidAmount }}</el-descriptions-item>
+        <el-descriptions-item label="押金">¥{{ currentOrder.deposit ?? 0 }}</el-descriptions-item>
         <el-descriptions-item label="预订房型">
           <el-tag type="info">{{ currentOrder.roomTypeName || '未知' }}</el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="分配房间">
           <el-select v-model="selectedRoomId" placeholder="请选择房间" style="width: 100%">
-            <el-option v-for="room in filteredRooms" :key="room.id" 
-                       :label="`${room.roomNumber} - ${room.roomType?.name}`" :value="room.id" />
+            <el-option v-for="room in filteredRooms" :key="room.id"
+                       :label="`${room.roomNumber} - ${room.roomTypeName || '未知房型'}`" :value="room.id" />
           </el-select>
           <div v-if="filteredRooms.length === 0" style="color: #909399; font-size: 12px; margin-top: 5px;">
             该房型暂无可用房间

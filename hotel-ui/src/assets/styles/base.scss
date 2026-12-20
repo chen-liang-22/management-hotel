@@ -215,6 +215,33 @@
   padding: 15px 20px 20px 20px !important;
 }
 
+.page-container .el-card__header .card-header > .el-button--primary {
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #409eff 0%, #2878e8 100%);
+  box-shadow: 0 3px 8px rgba(64, 158, 255, 0.2);
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+.page-container .el-card__header .card-header > .el-button--primary:hover {
+  background: linear-gradient(135deg, #66b1ff 0%, #409eff 100%);
+  box-shadow: 0 5px 12px rgba(64, 158, 255, 0.28);
+  transform: translateY(-1px);
+}
+
+.page-container .el-card__header .card-header > .el-button--primary:active {
+  box-shadow: 0 2px 5px rgba(64, 158, 255, 0.2);
+  transform: translateY(0);
+}
+
+.page-container .el-card__header .card-header > .el-button--primary .el-icon {
+  margin-right: 4px;
+}
+
 .card-box {
   margin-bottom: 10px;
 }

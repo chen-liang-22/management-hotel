@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.DecimalMin;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -181,7 +182,7 @@ public class HotelBusinessController extends BaseController {
     @GetMapping("/order/{id}")
     @PreAuthorize("@ss.hasPermi('homestay:order:list')")
     public AjaxResult orderDetail(@PathVariable long id) {
-        return success(one("select id,order_no orderNo,guest_name guestName,guest_phone guestPhone,guest_id_card guestIdCard,room_id roomId,room_type_id roomTypeId,check_in_date checkInDate,check_out_date checkOutDate,nights,guest_count guestCount,room_price roomPrice,total_price totalPrice,deposit,paid_amount paidAmount,extra_charges extraCharges,status,remark,check_in_time checkInTime,check_out_time checkOutTime from hm_order where id=?", id));
+        return success(one("select o.id,o.order_no orderNo,o.guest_name guestName,o.guest_phone guestPhone,o.guest_id_card guestIdCard,o.room_id roomId,o.room_type_id roomTypeId,o.check_in_date checkInDate,o.check_out_date checkOutDate,o.actual_check_out_date actualCheckOutDate,o.nights,o.guest_count guestCount,o.room_price roomPrice,o.total_price totalPrice,o.checkout_room_fee checkoutRoomFee,o.checkout_total checkoutTotal,o.deposit,o.paid_amount paidAmount,o.extra_charges extraCharges,coalesce((select sum(p.amount) from hm_payment_record p where p.order_id=o.id and p.payment_type='refund'),0) refundedAmount,coalesce((select sum(p.amount) from hm_payment_record p where p.order_id=o.id and p.payment_type='final_payment'),0) supplementedAmount,o.status,o.remark,o.check_in_time checkInTime,o.check_out_time checkOutTime from hm_order o where o.id=?", id));
     }
 
     @GetMapping("/order/page")
@@ -193,7 +194,7 @@ public class HotelBusinessController extends BaseController {
         StringBuilder where = new StringBuilder(" where 1=1 ");
         if (StringUtils.isNotEmpty(keyword)) where.append(" and (order_no like ? or guest_name like ? or guest_phone like ?) ");
         if (StringUtils.isNotEmpty(status)) where.append(" and status=? ");
-        String select = "select id,order_no orderNo,guest_name guestName,guest_phone guestPhone,guest_id_card guestIdCard,room_id roomId,room_type_id roomTypeId,check_in_date checkInDate,check_out_date checkOutDate,nights,guest_count guestCount,room_price roomPrice,total_price totalPrice,deposit,paid_amount paidAmount,extra_charges extraCharges,status,remark,check_in_time checkInTime,check_out_time checkOutTime from hm_order" + where + " order by id desc";
+        String select = "select o.id,o.order_no orderNo,o.guest_name guestName,o.guest_phone guestPhone,o.guest_id_card guestIdCard,o.room_id roomId,o.room_type_id roomTypeId,o.check_in_date checkInDate,o.check_out_date checkOutDate,o.actual_check_out_date actualCheckOutDate,o.nights,o.guest_count guestCount,o.room_price roomPrice,o.total_price totalPrice,o.checkout_room_fee checkoutRoomFee,o.checkout_total checkoutTotal,o.deposit,o.total_price paidAmount,o.extra_charges extraCharges,o.refunded_amount refundedAmount,o.supplemented_amount supplementedAmount,o.status,o.remark,o.check_in_time checkInTime,o.check_out_time checkOutTime from hm_order o" + where + " order by o.id desc";
         List<Map<String, Object>> rows = queryPage(select, page, size, keyword, keyword, keyword, status);
         return table(rows, count("select count(*) from hm_order" + where, keyword, keyword, keyword, status));
     }
@@ -205,14 +206,49 @@ public class HotelBusinessController extends BaseController {
         validateDates(request.checkInDate(), request.checkOutDate());
         Map<String, Object> type = one("select id,base_price basePrice,max_guests maxGuests from hm_room_type where id=? and status=1 and deleted=0", request.roomTypeId());
         if (type.isEmpty()) throw new ServiceException("房型不存在或已下架");
+        if (!isAvailable(request.roomTypeId(), request.checkInDate(), request.checkOutDate())) {
+            throw new ServiceException("该日期区间无可售房源");
+        }
         int nights = (int) ChronoUnit.DAYS.between(request.checkInDate(), request.checkOutDate());
         if (request.guestCount() > number(type.get("maxGuests"))) throw new ServiceException("入住人数超过房型上限");
         BigDecimal price = decimal(type.get("basePrice"));
         BigDecimal total = price.multiply(BigDecimal.valueOf(nights));
-        BigDecimal deposit = total.multiply(new BigDecimal("0.30"));
+        BigDecimal deposit = request.deposit() == null
+                ? total.multiply(new BigDecimal("0.30"))
+                : request.deposit();
+        validateDeposit(deposit, total);
         String orderNo = "HT" + System.currentTimeMillis() + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
         jdbcTemplate.update("insert into hm_order(order_no,guest_id,room_type_id,check_in_date,check_out_date,nights,guest_count,room_price,total_price,deposit,paid_amount,extra_charges,status,guest_name,guest_phone,guest_id_card,remark) values(?,?,?,?,?,?,?,?,?,?,0,0,?,?,?,?,?)", orderNo, null, request.roomTypeId(), request.checkInDate(), request.checkOutDate(), nights, request.guestCount(), price, total, deposit, ORDER_PENDING, request.guestName(), request.guestPhone(), request.guestIdCard(), request.remark());
         return success(one("select id,order_no orderNo,total_price totalPrice,deposit,status from hm_order where order_no=?", orderNo));
+    }
+
+    @PutMapping("/order")
+    @PreAuthorize("@ss.hasPermi('homestay:order:edit')")
+    @Transactional
+    public AjaxResult updateOrder(@Valid @RequestBody OrderUpdateRequest request) {
+        long id = requireId(request.id());
+        Map<String, Object> current = order(id);
+        String status = String.valueOf(current.get("status"));
+        if (!ORDER_PENDING.equals(status) && !ORDER_CONFIRMED.equals(status)) {
+            throw new ServiceException("当前订单状态不允许修改");
+        }
+        validateDates(request.checkInDate(), request.checkOutDate());
+        Map<String, Object> type = one("select id,base_price basePrice,max_guests maxGuests from hm_room_type where id=? and status=1 and deleted=0", request.roomTypeId());
+        if (type.isEmpty()) throw new ServiceException("房型不存在或已下架");
+        if (!isAvailable(request.roomTypeId(), request.checkInDate(), request.checkOutDate(), id)) {
+            throw new ServiceException("该日期区间无可售房源");
+        }
+        if (request.guestCount() > number(type.get("maxGuests"))) throw new ServiceException("入住人数超过房型上限");
+        int nights = (int) ChronoUnit.DAYS.between(request.checkInDate(), request.checkOutDate());
+        BigDecimal price = decimal(type.get("basePrice"));
+        BigDecimal total = price.multiply(BigDecimal.valueOf(nights));
+        validateDeposit(request.deposit(), total);
+        jdbcTemplate.update(
+                "update hm_order set room_type_id=?,check_in_date=?,check_out_date=?,nights=?,guest_count=?,room_price=?,total_price=?,deposit=?,guest_name=?,guest_phone=?,guest_id_card=?,remark=? where id=?",
+                request.roomTypeId(), request.checkInDate(), request.checkOutDate(), nights, request.guestCount(),
+                price, total, request.deposit(), request.guestName(), request.guestPhone(),
+                request.guestIdCard(), request.remark(), id);
+        return success();
     }
 
     @PutMapping("/order/{id}/confirm")
@@ -241,8 +277,12 @@ public class HotelBusinessController extends BaseController {
         Map<String, Object> order = order(id);
         if (!ORDER_CONFIRMED.equals(String.valueOf(order.get("status")))) throw new ServiceException("仅已确认订单可以办理入住");
         Map<String, Object> room = one("select id,status,clean_status,room_type_id from hm_room where id=? and deleted=0", request.roomId());
-        if (room.isEmpty() || !"available".equals(room.get("status")) || !"clean".equals(room.get("clean_status"))) throw new ServiceException("房间不可入住");
-        jdbcTemplate.update("update hm_order set status=?,room_id=?,check_in_time=now() where id=?", ORDER_CHECKED_IN, request.roomId(), id);
+        if (room.isEmpty()) throw new ServiceException("房间不可入住");
+        if (!Objects.equals(String.valueOf(room.get("room_type_id")), String.valueOf(order.get("roomTypeId")))) {
+            throw new ServiceException("所选房间与订单预订房型不一致");
+        }
+        if (!"available".equals(room.get("status")) || !"clean".equals(room.get("clean_status"))) throw new ServiceException("房间不可入住");
+        jdbcTemplate.update("update hm_order set status=?,room_id=?,check_in_time=now(),paid_amount=total_price where id=?", ORDER_CHECKED_IN, request.roomId(), id);
         jdbcTemplate.update("update hm_room set status='occupied' where id=?", request.roomId());
         return success();
     }
@@ -250,25 +290,54 @@ public class HotelBusinessController extends BaseController {
     @PutMapping("/order/{id}/checkout")
     @PreAuthorize("@ss.hasPermi('homestay:order:checkout')")
     @Transactional
-    public AjaxResult checkOut(@PathVariable long id) {
+    public AjaxResult checkOut(@PathVariable long id, @Valid @RequestBody CheckoutRequest request) {
         Map<String, Object> order = order(id);
         if (!ORDER_CHECKED_IN.equals(String.valueOf(order.get("status")))) throw new ServiceException("仅已入住订单可以退房");
-        jdbcTemplate.update("update hm_order set status=?,check_out_time=now() where id=?", ORDER_CHECKED_OUT, id);
+        LocalDate checkInDate = localDate(order.get("checkInDate"));
+        validateDates(checkInDate, request.checkOutDate());
+        int nights = Math.toIntExact(ChronoUnit.DAYS.between(checkInDate, request.checkOutDate()));
+        BigDecimal originalOrderPrice = decimal(order.get("totalPrice"));
+        BigDecimal roomFee = decimal(order.get("roomPrice")).multiply(BigDecimal.valueOf(nights));
+        BigDecimal extraCharges = decimal(order.get("extraCharges"));
+        BigDecimal checkoutTotal = roomFee.add(extraCharges);
+        BigDecimal deposit = decimal(order.get("deposit"));
+        BigDecimal difference = checkoutTotal.subtract(originalOrderPrice).subtract(deposit);
+
+        jdbcTemplate.update(
+                "update hm_order set status=?,actual_check_out_date=?,nights=?,checkout_room_fee=?,checkout_total=?,paid_amount=?,refunded_amount=?,supplemented_amount=?,check_out_time=now() where id=?",
+                ORDER_CHECKED_OUT, request.checkOutDate(), nights, roomFee, checkoutTotal, originalOrderPrice,
+                difference.compareTo(BigDecimal.ZERO) < 0 ? difference.abs() : BigDecimal.ZERO,
+                difference.compareTo(BigDecimal.ZERO) > 0 ? difference : BigDecimal.ZERO, id);
         Object roomId = order.get("roomId");
-        if (roomId != null) jdbcTemplate.update("update hm_room set status='available',clean_status='dirty' where id=?", roomId);
+        if (roomId != null) {
+            jdbcTemplate.update("update hm_room set status='available',clean_status='dirty' where id=?", roomId);
+            // 退房后自动生成退房清洁任务
+            Map<String, Object> room = one("select room_number roomNumber from hm_room where id=?", number(roomId));
+            jdbcTemplate.update("insert into hm_cleaning_task(room_id,room_number,task_type,status) values(?,?,'checkout','pending')", roomId, room.get("roomNumber"));
+        }
+        // 金额仅记入系统结算台账，不代表真实收款或退款。
+        if (difference.compareTo(BigDecimal.ZERO) > 0) {
+            jdbcTemplate.update(
+                    "insert into hm_payment_record(order_id,amount,payment_type,payment_method,status) values(?,?,'final_payment','manual','recorded')",
+                    id, difference);
+        } else if (difference.compareTo(BigDecimal.ZERO) < 0) {
+            jdbcTemplate.update(
+                    "insert into hm_payment_record(order_id,amount,payment_type,payment_method,status) values(?,?,'refund','manual','recorded')",
+                    id, difference.abs());
+        }
         return success();
     }
 
     @GetMapping("/order/today-checkin")
     @PreAuthorize("@ss.hasPermi('homestay:order:list')")
     public AjaxResult todayCheckIn() {
-        return success(jdbcTemplate.queryForList("select id,order_no orderNo,guest_name guestName,guest_phone guestPhone,room_id roomId,room_type_id roomTypeId,check_in_date checkInDate,check_out_date checkOutDate,nights,guest_count guestCount,room_price roomPrice,total_price totalPrice,deposit,paid_amount paidAmount,status from hm_order where check_in_date=current_date() and status in ('confirmed','pending') order by check_in_date,id"));
+        return success(jdbcTemplate.queryForList("select o.id,o.order_no orderNo,o.guest_name guestName,o.guest_phone guestPhone,o.room_id roomId,o.room_type_id roomTypeId,t.name roomTypeName,o.check_in_date checkInDate,o.check_out_date checkOutDate,o.nights,o.guest_count guestCount,o.room_price roomPrice,o.total_price totalPrice,o.deposit,o.paid_amount paidAmount,o.status from hm_order o left join hm_room_type t on t.id=o.room_type_id where o.check_in_date=current_date() and o.status in ('confirmed','pending') order by o.check_in_date,o.id"));
     }
 
     @GetMapping("/order/today-checkout")
     @PreAuthorize("@ss.hasPermi('homestay:order:list')")
     public AjaxResult todayCheckOut() {
-        return success(jdbcTemplate.queryForList("select id,order_no orderNo,guest_name guestName,guest_phone guestPhone,room_id roomId,room_type_id roomTypeId,check_in_date checkInDate,check_out_date checkOutDate,nights,guest_count guestCount,room_price roomPrice,total_price totalPrice,deposit,paid_amount paidAmount,status from hm_order where check_out_date=current_date() and status='checked_in' order by check_out_date,id"));
+        return success(jdbcTemplate.queryForList("select o.id,o.order_no orderNo,o.guest_name guestName,o.guest_phone guestPhone,o.room_id roomId,o.room_type_id roomTypeId,o.check_in_date checkInDate,o.check_out_date checkOutDate,o.actual_check_out_date actualCheckOutDate,o.nights,o.guest_count guestCount,o.room_price roomPrice,o.total_price roomFee,o.checkout_room_fee checkoutRoomFee,o.checkout_total checkoutTotal,o.deposit,o.total_price paidAmount,o.extra_charges extraCharges,o.refunded_amount refundedAmount,o.supplemented_amount supplementedAmount,o.status from hm_order o where o.status='checked_in' order by o.check_in_date,o.id"));
     }
 
     @GetMapping("/inventory/page")
@@ -374,7 +443,8 @@ public class HotelBusinessController extends BaseController {
         Map<String, Object> order = order(request.orderId());
         BigDecimal total = request.unitPrice().multiply(BigDecimal.valueOf(request.quantity()));
         jdbcTemplate.update("insert into hm_pos_record(order_id,order_no,item_name,quantity,unit_price,total_price,payment_method,remark) values(?,?,?,?,?,?,?,?)", request.orderId(), order.get("orderNo"), request.itemName(), request.quantity(), request.unitPrice(), total, defaultValue(request.paymentMethod(), "cash"), request.remark());
-        jdbcTemplate.update("update hm_order set extra_charges=extra_charges+?,total_price=total_price+? where id=?", total, total, request.orderId());
+        // 房内消费回写订单，退房结算时一并结算
+        jdbcTemplate.update("update hm_order set extra_charges=extra_charges+? where id=?", total, request.orderId());
         return success();
     }
 
@@ -444,7 +514,7 @@ public class HotelBusinessController extends BaseController {
     @GetMapping("/employee/page")
     @PreAuthorize("@ss.hasPermi('system:user:list')")
     public AjaxResult employeePage(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "100") int size, @RequestParam(required = false) String role) {
-        List<Map<String, Object>> rows = queryPage("select user_id id,nick_name realName,user_name userName,phonenumber phone,email,status from sys_user where del_flag='0' order by user_id", page, size);
+        List<Map<String, Object>> rows = queryPage("select u.user_id id,u.nick_name realName,u.user_name userName,u.phonenumber phone,u.email,u.status,group_concat(distinct p.post_name order by p.post_sort separator '、') postName from sys_user u left join sys_user_post up on up.user_id=u.user_id left join sys_post p on p.post_id=up.post_id where u.del_flag='0' group by u.user_id,u.nick_name,u.user_name,u.phonenumber,u.email,u.status order by u.user_id", page, size);
         return table(rows, count("select count(*) from sys_user where del_flag='0'"));
     }
 
@@ -509,7 +579,7 @@ public class HotelBusinessController extends BaseController {
     }
 
     private Map<String, Object> order(long id) {
-        Map<String, Object> result = one("select id,order_no orderNo,room_id roomId,status from hm_order where id=?", id);
+        Map<String, Object> result = one("select id,order_no orderNo,room_id roomId,room_type_id roomTypeId,check_in_date checkInDate,room_price roomPrice,total_price totalPrice,deposit,paid_amount paidAmount,extra_charges extraCharges,status from hm_order where id=?", id);
         if (result.isEmpty()) throw new ServiceException("订单不存在");
         return result;
     }
@@ -556,6 +626,35 @@ public class HotelBusinessController extends BaseController {
         if (checkIn == null || checkOut == null || !checkOut.isAfter(checkIn)) throw new ServiceException("退房日期必须晚于入住日期");
     }
 
+    private static LocalDate localDate(Object value) {
+        if (value instanceof java.sql.Date date) return date.toLocalDate();
+        if (value instanceof LocalDate date) return date;
+        return LocalDate.parse(String.valueOf(value));
+    }
+
+    private boolean isAvailable(Long typeId, LocalDate in, LocalDate out) {
+        // 区间内未取消的订单数与该房型客房总数比较
+        Long booked = jdbcTemplate.queryForObject("select count(*) from hm_order where room_type_id=? and status<>'cancelled' and check_in_date<? and check_out_date>?", Long.class, typeId, out, in);
+        Long total = jdbcTemplate.queryForObject("select count(*) from hm_room where room_type_id=? and deleted=0", Long.class, typeId);
+        return total != null && booked < total;
+    }
+
+    private boolean isAvailable(Long typeId, LocalDate in, LocalDate out, long excludedOrderId) {
+        Long booked = jdbcTemplate.queryForObject(
+                "select count(*) from hm_order where room_type_id=? and status<>'cancelled' and check_in_date<? and check_out_date>? and id<>?",
+                Long.class, typeId, out, in, excludedOrderId);
+        Long total = jdbcTemplate.queryForObject(
+                "select count(*) from hm_room where room_type_id=? and deleted=0", Long.class, typeId);
+        return total != null && booked < total;
+    }
+
+    private static void validateDeposit(BigDecimal deposit, BigDecimal total) {
+        if (deposit == null || deposit.compareTo(BigDecimal.ZERO) < 0) {
+            throw new ServiceException("押金不能小于0");
+        }
+        if (deposit.compareTo(total) > 0) throw new ServiceException("押金不能超过订单总价");
+    }
+
     private static int number(Object value) { return value == null ? 0 : ((Number) value).intValue(); }
     private static BigDecimal decimal(Object value) { return value == null ? BigDecimal.ZERO : new BigDecimal(value.toString()); }
     private static String defaultValue(String value, String fallback) { return StringUtils.isEmpty(value) ? fallback : value; }
@@ -565,8 +664,10 @@ public class HotelBusinessController extends BaseController {
         int sortOrderOrDefault() { return sortOrder == null ? 0 : sortOrder; }
     }
     public record RoomRequest(Long id, @NotBlank String roomNumber, @NotNull Long roomTypeId, @NotNull @Positive Integer floor, String status, String cleanStatus, String remark) {}
-    public record OrderRequest(@NotNull Long roomTypeId, @NotNull LocalDate checkInDate, @NotNull LocalDate checkOutDate, @NotNull @Positive Integer guestCount, @NotBlank String guestName, @NotBlank String guestPhone, String guestIdCard, String remark) {}
+    public record OrderRequest(@NotNull Long roomTypeId, @NotNull LocalDate checkInDate, @NotNull LocalDate checkOutDate, @NotNull @Positive Integer guestCount, @NotBlank String guestName, @NotBlank String guestPhone, String guestIdCard, @DecimalMin("0.0") BigDecimal deposit, String remark) {}
+    public record OrderUpdateRequest(@NotNull Long id, @NotNull Long roomTypeId, @NotNull LocalDate checkInDate, @NotNull LocalDate checkOutDate, @NotNull @Positive Integer guestCount, @NotBlank String guestName, @NotBlank String guestPhone, String guestIdCard, @NotNull @DecimalMin("0.0") BigDecimal deposit, String remark) {}
     public record RoomIdRequest(@NotNull Long roomId) {}
+    public record CheckoutRequest(@NotNull LocalDate checkOutDate) {}
     public record StatusRequest(String status) {}
     public record InventoryRequest(@NotBlank String name, String category, String unit, Integer quantity, Integer minStock, BigDecimal price, String description) {
         int quantityOrDefault() { return quantity == null ? 0 : quantity; }

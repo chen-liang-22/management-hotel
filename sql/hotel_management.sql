@@ -47,13 +47,18 @@ CREATE TABLE IF NOT EXISTS hm_order (
   room_type_id BIGINT NOT NULL,
   check_in_date DATE NOT NULL,
   check_out_date DATE NOT NULL,
+  actual_check_out_date DATE,
   nights INT NOT NULL,
   guest_count INT NOT NULL DEFAULT 1,
   room_price DECIMAL(10,2) NOT NULL,
   total_price DECIMAL(10,2) NOT NULL,
+  checkout_room_fee DECIMAL(10,2),
+  checkout_total DECIMAL(10,2),
   deposit DECIMAL(10,2) NOT NULL DEFAULT 0,
   paid_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
   extra_charges DECIMAL(10,2) NOT NULL DEFAULT 0,
+  refunded_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+  supplemented_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
   status VARCHAR(20) NOT NULL DEFAULT 'pending',
   guest_name VARCHAR(50) NOT NULL,
   guest_phone VARCHAR(30) NOT NULL,
@@ -67,6 +72,8 @@ CREATE TABLE IF NOT EXISTS hm_order (
   KEY idx_hm_order_status(status),
   KEY idx_hm_order_dates(check_in_date,check_out_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Existing databases: run the idempotent migration in sql/migrations/20261216_checkout_settlement.sql.
 
 CREATE TABLE IF NOT EXISTS hm_inventory_item (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -164,8 +171,7 @@ VALUES
  (2003,2000,'入住退房',3,'stay','hotel/stay/index','1','0','C','0','0','homestay:order:checkin','calendar','admin',NOW()),
  (2004,2000,'库存管理',4,'inventory','hotel/inventory/index','1','0','C','0','0','homestay:inventory:list','box','admin',NOW()),
  (2005,2000,'POS消费',5,'pos','hotel/pos/index','1','0','C','0','0','homestay:pos:list','money','admin',NOW()),
- (2006,2000,'清洁任务',6,'cleaning','hotel/cleaning/index','1','0','C','0','0','homestay:cleaning:list','tool','admin',NOW()),
- (2007,2000,'经营分析',7,'statistics','hotel/statistics/index','1','0','C','0','0','homestay:statistics:view','chart','admin',NOW());
+ (2006,2000,'清洁任务',6,'cleaning','hotel/cleaning/index','1','0','C','0','0','homestay:cleaning:list','tool','admin',NOW());
 
 INSERT IGNORE INTO sys_role_menu(role_id,menu_id)
-SELECT 1,menu_id FROM sys_menu WHERE menu_id BETWEEN 2000 AND 2007;
+SELECT 1,menu_id FROM sys_menu WHERE menu_id BETWEEN 2000 AND 2006;
